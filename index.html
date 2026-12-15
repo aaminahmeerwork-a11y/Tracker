@@ -222,7 +222,7 @@ nav.tabs button[aria-current="page"]{color:var(--accent)}
 /* ---------- constants ---------- */
 const START='2026-11-01', END='2027-10-31', PLAN_DAYS=365;
 const RAM_EVE='2027-02-07',DUR_END='2027-03-09',BAQ_FIRST=2,BAQ_LAST=49,BAQ_LEN=48,BAQ_WEEK=3;
-const HZ_PAGES=[1,...Array.from({length:152},(_,i)=>50+i)];
+const HZ_PAGES=Array.from({length:152},(_,i)=>50+i);
 const QURAN_PAGES=604, READING_SHARE=281/365; // 7 period days a month assumed
 const STORE='tracker-v1';
 const HM=['Muharram','Safar','Rabi al-Awwal','Rabi al-Thani','Jumada al-Ula','Jumada al-Akhirah','Rajab','Shaban','Ramadan','Shawwal','Dhul Qadah','Dhul Hijjah'];
@@ -421,25 +421,26 @@ function weekStart(k){const d=new Date(k+'T12:00:00');return addDays(k,-((d.getD
 /* ---------- BAQARAH ---------- */
 function baqData(){if(!S.baq)S.baq={pos:BAQ_FIRST,days:{},done:[],log:{}};S.baq.log=S.baq.log||{};return S.baq}
 function baqStatus(){
-  const t=todayKey(),B=baqData(),ws=weekStart(t),we=addDays(ws,6);
-  let rd=0,left=0;for(let i=0;i<7;i++){const k=addDays(ws,i);if(!offDay(k,t)){rd++;if(k>=t)left++}}
-  const goalC=Math.round(BAQ_WEEK*rd/7),goal=goalC*BAQ_LEN;
-  let readWeek=0;for(const k in B.days)if(k>=ws&&k<=we)readWeek+=B.days[k].length;
-  const readToday=(B.days[t]||[]).length,before=readWeek-readToday,per=isPeriod(t);
-  const target=per?0:Math.ceil(Math.max(0,goal-before)/Math.max(1,left));
+  const t=todayKey(),B=baqData(),per=isPeriod(t),rate=BAQ_WEEK*BAQ_LEN/7;
+  if(!B.start&&!per){B.start=t;save()}
+  let n=0,nY=0;if(B.start)for(let k=B.start;k<=t;k=addDays(k,1))if(!isPeriod(k)){n++;if(k<t)nY++}
+  const dueY=Math.ceil(nY*rate-1e-9),dueT=Math.ceil(n*rate-1e-9);
+  let read=0;for(const k in B.days)read+=B.days[k].length;
+  const readToday=(B.days[t]||[]).length,before=read-readToday;
+  const share=per?0:dueT-dueY,behind=per?0:Math.max(0,dueY-before),target=share+behind;
   if(!per&&B.log[t]!==target){B.log[t]=target;save()}
-  const doneWeek=B.done.filter(k=>k>=ws&&k<=we).length;
+  const ws=weekStart(t),doneWeek=B.done.filter(k=>k>=ws).length;
   const list=[...(B.days[t]||[])];let p=B.pos;while(list.length<Math.max(target,readToday)+(ui.bExtra||0)){list.push(p);p=p>=BAQ_LAST?BAQ_FIRST:p+1}
-  return{per,goalC,goal,readWeek,readToday,target,doneWeek,list,left}
+  return{per,target,share,behind,readToday,doneWeek,total:B.done.length,into:B.pos-BAQ_FIRST,list,diff:read<dueY?read-dueY:Math.max(0,read-dueT)}
 }
 function baqTick(i){const t=todayKey(),B=baqData(),today=B.days[t]||(B.days[t]=[]);
   if(i<today.length){const gone=today.splice(i);const k=gone[0];if(gone.includes(BAQ_LAST)&&B.done[B.done.length-1]===t)B.done.pop();B.pos=k;if(!today.length)delete B.days[t];return false}
   for(let g=today.length;g<=i;g++){const p=B.pos;today.push(p);if(p===BAQ_LAST){B.done.push(t);B.pos=BAQ_FIRST}else B.pos=p+1}
   return true}
 /* ---------- HIFZ (dour) ---------- */
-function hifzData(){if(!S.hifz)S.hifz={pages:{},log:{}};S.hifz.log=S.hifz.log||{};return S.hifz}
+function hifzData(){if(!S.hifz)S.hifz={pages:{},log:{}};delete S.hifz.pages[1];S.hifz.log=S.hifz.log||{};return S.hifz}
 function hifzStatus(){
-  const t=todayKey(),H=hifzData(),vals=Object.values(H.pages);
+  const t=todayKey(),H=hifzData(),vals=HZ_PAGES.filter(p=>H.pages[p]).map(p=>H.pages[p]);
   const done=vals.length,readToday=vals.filter(v=>v===t).length,before=done-readToday,remaining=HZ_PAGES.length-before;
   let days=0;for(let k=t;k<=RAM_EVE;k=addDays(k,1))if(!offDay(k,t))days++;
   const later=S.periods.some(p=>p.s>'2026-12-31');if(!later&&t<='2027-01-31')days-=8;
@@ -464,7 +465,6 @@ function tasbihToday(k){let t=0;for(const id in S.tasbih.counts)t+=S.tasbih.coun
 function dayScore(k){ // for the week strip
   if(isPeriod(k)) return null;
   let parts=0,done=0;
-  parts+=5;done+=fardCount(k);
   if(ADHKAR){parts+=2;done+=(adhkarDone(k,'m')?1:0)+(adhkarDone(k,'e')?1:0)}
   return done/parts;
 }
@@ -478,7 +478,7 @@ function ring(frac,size=44,stroke=5,color='var(--accent)'){const r=(size-stroke)
 function statusPill(diff,unit){if(diff>=0)return `<span class="status ok">${diff>0?diff+' '+unit+' ahead':'On track'}</span>`;return `<span class="status behind">${-diff} ${unit} behind</span>`}
 
 /* ---------- router ---------- */
-const TABS=[['home','Home'],['salah','Salah'],['adhkar','Adhkar'],['quran','Baqarah'],['hifz','Hifz'],['tasbih','Tasbih']];
+const TABS=[['home','Home'],['adhkar','Adhkar'],['quran','Baqarah'],['hifz','Hifz'],['tasbih','Tasbih']];
 let tab='home';const ui={hDay:null,hMode:'day',adhkar:null,salahDay:null,qPage:null};
 function setTab(t){tab=t;ui.bExtra=0;ui.zExtra=0;ui.hDay=null;ui.hMore=0;ui.salahDay=null;scrollTo(0,0);render();try{history.replaceState(null,'','#'+t)}catch(e){}}
 function renderTabs(){document.getElementById('tabbar').innerHTML=TABS.map(([id,l])=>`<button data-act="tab" data-v="${id}" ${tab===id?'aria-current="page"':''}>${ICON[id]}<span>${l}</span></button>`).join('')}
@@ -509,14 +509,13 @@ async function viewHome(){
   ${mq?`<div class="card"><div class="row" style="gap:12px">${ICON.moon.replace('<svg','<svg width="28" height="28"')}<div style="flex:1"><b>Was the ${mq.next} moon sighted tonight?</b><div class="small muted">Answer once your masjid announces.</div></div></div>
     <div class="row" style="margin-top:12px"><button class="btn" data-act="moon" data-v="1">Yes, sighted</button><button class="btn ghost" data-act="moon" data-v="0">No, 30 days</button></div></div>`:''}
   <div class="card periodcard ${per?'on':''}"><div><div class="eyebrow">Period days</div><div style="font-weight:600;margin-top:2px">${per?`On since ${fmtDate(per.s)} · day ${diffDays(per.s,t)+1}`:'Off'}</div>
-    <div class="small muted">${per?'Salah, Quran, dour and Manzil are paused, and Quranic duas in Hizb are hidden.':'Turn on to pause salah, Quran, dour and Manzil.'}</div></div>
+    <div class="small muted">${per?'Baqarah, dour and Manzil are paused, and Quranic duas in Hizb are hidden.':'Turn on to pause Baqarah, dour and Manzil.'}</div></div>
     <button class="btn ${per?'':'ghost'}" style="${per?'background:var(--rose);color:#fff':''}" data-act="period">${per?'End':'Start'}</button></div>
-  ${salahRing}
   ${tahajjudCard()}
   <div class="grid2">
     <button class="card plan" data-act="tab" data-v="quran"><div class="row between"><span class="eyebrow">Baqarah</span>${bs.per?'':ring(bs.target?bs.readToday/bs.target:1,36,4)}</div>
-      <div class="big tnum">${bs.doneWeek}<span class="muted" style="font-size:18px">/${bs.goalC}</span></div>
-      <div class="sub">${bs.per?'Paused (period days)':`this week · ${bs.readToday}/${bs.target} pages today`}</div></button>
+      <div class="big tnum">${bs.readToday}<span class="muted" style="font-size:18px">/${bs.target}</span></div>
+      <div class="sub">${bs.per?'Paused (period days)':`pages today · ${bs.total} completed`}</div></button>
     <button class="card plan" data-act="tab" data-v="hifz"><div class="row between"><span class="eyebrow">Hifz dour</span>${hz.per?'':ring(hz.target?hz.readToday/hz.target:1,36,4)}</div>
       <div class="big tnum">${hz.readToday}<span class="muted" style="font-size:18px">/${hz.target}</span></div>
       <div class="sub">${hz.per?'Paused (period days)':'pages today'}</div></button>
@@ -525,7 +524,7 @@ async function viewHome(){
     <button class="card plan" data-act="tab" data-v="tasbih"><span class="eyebrow">Tasbih</span>
       <div class="big tnum">${tt.toLocaleString()}</div><div class="sub">counted today</div></button>
   </div>
-  <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">Last 7 days</span><span class="small muted">Fard salah + adhkar</span></div><div class="week">${week}</div>
+  <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">Last 7 days</span><span class="small muted">Adhkar</span></div><div class="week">${week}</div>
     <button class="btn ghost" data-act="month" style="width:100%;margin-top:14px">View your month</button></div>
   </section>`;
 }
@@ -533,16 +532,14 @@ async function viewHome(){
 /* ---------- HADITH ---------- */
 async function viewHifz(){
   const Q=await quran(),hz=hifzStatus(),H=hifzData();
-  const lbl=k=>{const ay=Q.byPage[k],f=ay[0],l=ay[ay.length-1],n=x=>Q.suras[x[0]][1];return f[0]===l[0]?`${n(f)} ${f[1]}–${l[1]}`:`${n(f)} ${f[1]} → ${n(l)} ${l[1]}`};
-  const head=`<div class="card"><span class="eyebrow">Dour · paras 1–10 (no Baqarah)</span>
+  const head=`<div class="card"><span class="eyebrow">Dour · paras 1–10</span>
      <div style="font-family:var(--f-display);font-size:24px;font-weight:600;line-height:1.2;margin-top:2px">${hz.per?'Paused for period days':`${hz.readToday} of ${hz.target} pages today`}</div>
      <div class="progress" style="margin-top:12px"><i style="width:${hz.done/HZ_PAGES.length*100}%"></i></div>
      <div class="row between small muted" style="margin-top:6px"><span>${hz.done} / ${HZ_PAGES.length} pages</span><span>By 7 Feb</span></div></div>`;
   if(hz.per)return `<section class="view">${head}</section>`;
   if(hz.done>=HZ_PAGES.length)return `<section class="view">${head}<div class="card paused"><h2>Dour complete, alhamdulillah</h2></div></section>`;
   return `<section class="view">${head}
-   ${hz.list.map(k=>{const on=!!H.pages[k];return `<div class="card hzrow ${on?'is-done':''}"><div><b>Page ${k}</b> <span class="muted small">· Para ${Q.byPage[k][0][3]}</span><div class="small">${esc(lbl(k))}</div></div>
-     <button class="tick" data-act="ztick" data-v="${k}" aria-label="Mark page ${k} done" aria-pressed="${on}">${ICON.check}</button></div>`}).join('')}
+   ${hz.list.map(k=>qpage(Q,k,!!H.pages[k],'ztick')).join('')}
    ${hz.list.every(k=>H.pages[k])?`<button class="btn ghost" data-act="zmore">Do another page</button>`:''}
   </section>`;
 }
@@ -556,12 +553,12 @@ function hcard(h,d,m){const done=!!S.hadith[h.n];const book=m.sections[String(h.
 /* ---------- QURAN ---------- */
 async function viewQuran(){
   const t=todayKey(),bs=baqStatus();
-  if(bs.per) return `<section class="view"><div class="card paused"><div class="eyebrow">Surah Al-Baqarah</div><h2 style="margin:8px 0">Paused for period days</h2><p class="muted">This week's goal shrinks to fit the days you can read.</p><button class="btn ghost" data-act="tab" data-v="home">Back to Home</button></div></section>`;
+  if(bs.per) return `<section class="view"><div class="card paused"><div class="eyebrow">Surah Al-Baqarah</div><h2 style="margin:8px 0">Paused for period days</h2><button class="btn ghost" data-act="tab" data-v="home">Back to Home</button></div></section>`;
   const Q=await quran(),B=baqData(),today=B.days[t]||[];
   return `<section class="view">
    <div class="card"><div class="row between" style="align-items:flex-start"><div><span class="eyebrow">Surah Al-Baqarah</span>
-      <div style="font-family:var(--f-display);font-size:24px;font-weight:600;line-height:1.2;margin-top:2px">${bs.doneWeek} of ${bs.goalC} this week</div>
-      <div class="small muted">${bs.readToday} of ${bs.target} pages read today</div></div>${ring(bs.goal?bs.readWeek/bs.goal:1,44,5)}</div></div>
+      <div style="font-family:var(--f-display);font-size:24px;font-weight:600;line-height:1.2;margin-top:2px">${bs.readToday} of ${bs.target} pages today</div>
+      <div class="small muted">${bs.total} completed · ${bs.doneWeek} this week · ${bs.into}/48 into the next</div></div>${statusPill(bs.diff,'pages')}</div></div>
    ${bs.list.map((k,i)=>qpage(Q,k,i<today.length,'btick',i)).join('')}
    ${bs.list.length<=today.length?`<button class="btn" data-act="bmore">Read the next page</button>`:''}
   </section>`;
@@ -649,7 +646,7 @@ async function viewAdhkar(){
 }
 
 /* ---------- MONTH VIEW ---------- */
-const MH=[['salah','Salah'],['quran','Baqarah'],['hadith','Hifz'],['adhkar','Adhkar'],['tasbih','Tasbih']];
+const MH=[['quran','Baqarah'],['hadith','Hifz'],['adhkar','Adhkar'],['tasbih','Tasbih']];
 function monthDay(k){
   const per=isPeriod(k),i=diffDays(START,k),plan=META.plan[i]||[];
   const B=baqData(),H=hifzData(),bl=B.log[k],zl=H.log[k];
@@ -675,7 +672,7 @@ async function viewMonth(){
   const yes=(b,txt,v,id)=>`<span>${txt}</span><span class="${b?'ok':'no'}" style="${b?`color:var(--h-${id})`:''}">${v}</span>`;
   let detail='';const d=ui.msel&&days[ui.msel];
   if(d)detail=`<div class="card"><h3>${fmtDate(ui.msel,{weekday:'long',day:'numeric',month:'long'})}</h3><div class="small muted">${hijriText(ui.msel)}</div>
-    <div class="yrows" style="margin-top:10px">${d.per?'<span>Salah · Quran</span><span class="no">Period day</span>':yes(d.done.salah,'Fard salah',d.fard+'/5','salah')+yes(d.done.quran,'Baqarah',d.qTick+' page'+(d.qTick===1?'':'s'),'quran')+yes(d.done.hadith,'Hifz dour',d.hN+'/'+d.hT+' pages','hadith')}${yes(d.m,'Morning adhkar',d.m?'✓ Done':'Not done','adhkar')}${yes(d.e,'Evening adhkar',d.e?'✓ Done':'Not done','adhkar')}${yes(d.done.tasbih,'Tasbih targets',d.done.tasbih?'✓ All done':'Not all done','tasbih')}</div></div>`;
+    <div class="yrows" style="margin-top:10px">${d.per?'<span>Baqarah · Hifz</span><span class="no">Period day</span>':yes(d.done.quran,'Baqarah',d.qTick+' page'+(d.qTick===1?'':'s'),'quran')+yes(d.done.hadith,'Hifz dour',d.hN+'/'+d.hT+' pages','hadith')}${yes(d.m,'Morning adhkar',d.m?'✓ Done':'Not done','adhkar')}${yes(d.e,'Evening adhkar',d.e?'✓ Done':'Not done','adhkar')}${yes(d.done.tasbih,'Tasbih targets',d.done.tasbih?'✓ All done':'Not all done','tasbih')}</div></div>`;
   const ks=Object.keys(days);
   const sum=ks.length?MH.map(([id,l])=>{const pool=ks.filter(k=>!(days[k].per&&(id==='salah'||id==='quran'||id==='hadith'))),n=pool.filter(k=>days[k].done[id]).length;
     return `<span>${l}</span><b class="tnum">${n}/${pool.length} days</b><div class="mbar"><i style="width:${pool.length?n/pool.length*100:0}%;background:var(--h-${id})"></i></div>`}).join(''):'<span class="no">Nothing recorded yet.</span>';
@@ -698,7 +695,7 @@ function tasbihSum(id,from,to){const c=S.tasbih.counts[id]||{};let s=0;for(const
 async function viewTasbih(){
   const t=todayKey(),mon=t.slice(0,8)+'01',yr=t.slice(0,5)+'01-01';
   return `<section class="view"><div style="text-align:center"><h1>Tasbih</h1></div>
-   ${[S.tasbih.items.filter(x=>!x.opt),S.tasbih.items.filter(x=>x.opt)].map((grp,gi)=>(gi&&grp.length?'<div class="eyebrow" style="margin-top:8px">Optional · no target</div>':'')+grp.map(x=>{const c=(S.tasbih.counts[x.id]||{})[t]||0,life=tasbihSum(x.id),done=tDone(x,t);
+   ${[S.tasbih.items.filter(x=>!x.opt),S.tasbih.items.filter(x=>x.opt)].map((grp,gi)=>(gi&&grp.length?'<div style="height:8px"></div>':'')+grp.map(x=>{const c=(S.tasbih.counts[x.id]||{})[t]||0,life=tasbihSum(x.id),done=tDone(x,t);
      if(x.opt)return `<button class="card titem" data-act="tcount" data-v="${x.id}"><div class="name">${tName(x)}</div>
      <div class="row between small" style="width:100%"><span class="muted">All-time · <b class="tnum">${life.toLocaleString()}</b></span><b class="tnum" style="color:var(--gold)">Today · ${c.toLocaleString()}</b></div></button>`;
      if(x.split){const ss=sessCounts(x.id,t),fr=(Math.min(ss.m,x.target)+Math.min(ss.e,x.target))/(2*x.target);
@@ -885,7 +882,7 @@ async function updateHadithHead(){const hs=hadithStatus();if(!hs)return;
 /* ---------- boot ---------- */
 const VIEWS={home:viewHome,hifz:viewHifz,quran:viewQuran,salah:viewSalah,adhkar:viewAdhkar,tasbih:viewTasbih,month:viewMonth};
 load();applySky();
-const h=location.hash.slice(1);if(VIEWS[h])tab=h;else try{history.replaceState(null,'','#home')}catch(e){}
+const h=location.hash.slice(1);if(VIEWS[h]&&h!=='salah')tab=h;else try{history.replaceState(null,'','#home')}catch(e){}
 render();
 let lastDay=todayKey();setInterval(()=>{if(todayKey()!==lastDay){lastDay=todayKey();ui.hDay=null;ui.salahDay=null;render()}},30000);
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});
